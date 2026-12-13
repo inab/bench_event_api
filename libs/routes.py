@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
 
-from __future__ import division
-
 from typing import (
     cast,
     TYPE_CHECKING,
@@ -17,7 +15,6 @@ if TYPE_CHECKING:
     )
 
 from flask import Blueprint, jsonify, request, abort, current_app
-import json
 import logging
 import urllib.parse
 
@@ -88,7 +85,7 @@ def compute_classification(bench_id: "str", classificator_id: "Optional[str]" = 
             try:
                 access_token = auth.getAccessToken(oeb_auth)
                 auth_header = "Bearer " + access_token
-            except:
+            except BaseException:
                 logger.exception("Failed to default auth")
     
     out = table.get_data(oeb_base_url, auth_header, bench_id, classificator_id, challenge_list)

@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
 
-from __future__ import division
-
 from typing import (
     cast,
     TYPE_CHECKING,
@@ -28,7 +26,6 @@ from flask import abort
 from sklearn.cluster import KMeans
 import statistics
 import numpy as np
-import pandas
 import json
 import requests
 
@@ -131,11 +128,11 @@ def get_quartile_points(scores_and_values: "Sequence[Tuple[Real, Sequence[float]
     tools_quartiles = {}
     for i, scores_and_value in enumerate(scores_and_values):
         sv = scores_and_value[0]
-        if sv > third_quartile:
+        if sv > third_quartile:  # type: ignore[operator]
             quar_number = 1
-        elif second_quartile < sv <= third_quartile:
+        elif second_quartile < sv <= third_quartile:  # type: ignore[operator]
             quar_number = 2
-        elif first_quartile < sv <= second_quartile:
+        elif first_quartile < sv <= second_quartile:  # type: ignore[operator]
             quar_number = 3
         elif sv <= first_quartile:
             quar_number = 4
@@ -215,10 +212,10 @@ def cluster_tools(tools_dict: "Mapping[str,Sequence[float]]", better: "Optional[
         if dims is None:
             dims = len(metrics)
     
-    n_clusters = 4 if len(the_values) >= 4 else len(the_values)
+    n_clusters = min(4, len(the_values))
     kmeans = KMeans(n_clusters=n_clusters, n_init=50, random_state=0).fit(the_values)
 
-    cluster_no: "MutableSequence[int]" = kmeans.labels_    # type: ignore[attr-defined]
+    cluster_no: "MutableSequence[int]" = kmeans.labels_    # type: ignore[attr-defined, assignment]
 
     centroids: "Sequence[Sequence[float]]" = kmeans.cluster_centers_.tolist()   # type: ignore[attr-defined]
 
@@ -328,26 +325,67 @@ def build_table(challenges: "Sequence[Mapping[str, Any]]", classificator_id: "Op
             }
             
             participant_from_assessment = dict()
-            for m_event in challenge["metrics_test_actions"]:
-                part_datasets = []
-                ass_datasets = []
-                for i_dataset in m_event["involved_datasets"]:
-                    # We are capturing the assessment dataset
-                    if i_dataset["role"] == "outgoing":
-                        pos_ass_dataset = assessment_datasets.get(i_dataset["dataset_id"])
-                        if pos_ass_dataset is not None:
-                            ass_datasets.append(pos_ass_dataset)
-                    elif i_dataset["role"] == "incoming":
-                        # We are capturing the participant dataset
-                        pos_part_dataset = participant_datasets.get(i_dataset["dataset_id"])
-                        if pos_part_dataset is not None:
-                            part_datasets.append(pos_part_dataset)
-                if len(part_datasets) > 0 and len(ass_datasets) > 0:
-                    for part_dataset in part_datasets:
-                        for ass_dataset in ass_datasets:
-                            participant_from_assessment[ass_dataset["_id"]] = part_dataset
+            if len(challenge["metrics_test_actions"]) > 0:
+                for m_event in challenge["metrics_test_actions"]:
+                    part_datasets = []
+                    ass_datasets = []
+                    for i_dataset in m_event["involved_datasets"]:
+                        # We are capturing the assessment dataset
+                        if i_dataset["role"] == "outgoing":
+                            pos_ass_dataset = assessment_datasets.get(i_dataset["dataset_id"])
+                            if pos_ass_dataset is not None:
+                                ass_datasets.append(pos_ass_dataset)
+                        elif i_dataset["role"] == "incoming":
+                            # We are capturing the participant dataset
+                            pos_part_dataset = participant_datasets.get(i_dataset["dataset_id"])
+                            if pos_part_dataset is not None:
+                                part_datasets.append(pos_part_dataset)
+                    if len(part_datasets) > 0 and len(ass_datasets) > 0:
+                        for part_dataset in part_datasets:
+                            for ass_dataset in ass_datasets:
+                                participant_from_assessment[ass_dataset["_id"]] = part_dataset
+            else:
+                # The long deviation
+                for assessment_dataset in assessment_datasets.values():
+                    for rel_dataset in assessment_dataset.get("depends_on", {}).get("rel_dataset_ids",[]):
+                        dataset_id = rel_dataset.get("dataset_id")
+                        participant_dataset = participant_datasets.get(dataset_id)
+                        if participant_dataset is not None:
+                            participant_from_assessment[assessment_dataset["_id"]] = participant_dataset
             
+            # Let's chain everything together
+            aggregation_flow: "MutableSequence[Tuple[Mapping[str, Any],Sequence[Mapping[str, Any]]]]" = [] 
             if len(challenge["aggregation_test_actions"]) > 0:
+                for agg_event in challenge["aggregation_test_actions"]:
+                    ass_part_datasets = []
+                    agg_dataset = None
+                    for i_dataset in agg_event["involved_datasets"]:                            
+                        if i_dataset["role"] == "incoming":
+                            ass_dataset = assessment_datasets.get(i_dataset["dataset_id"])
+                            if ass_dataset is not None:
+                                part_dataset = participant_from_assessment.get(i_dataset["dataset_id"])
+                                if part_dataset is not None:
+                                    ass_part_datasets.append((ass_dataset, part_dataset))
+                        elif i_dataset["role"] == "outgoing":
+                            agg_dataset = aggregation_datasets.get(i_dataset["dataset_id"])
+                            if agg_dataset is None:
+                                break
+                    if agg_dataset is not None and len(ass_part_datasets) > 0:
+                        aggregation_flow.append((agg_dataset, ass_part_datasets))
+            else:
+                for agg_dataset in aggregation_datasets.values():
+                    ass_part_datasets = []
+                    for rel_dataset in agg_dataset.get("depends_on", {}).get("rel_dataset_ids",[]):
+                        ass_dataset_id = rel_dataset.get("dataset_id")
+                        if ass_dataset_id is not None:
+                            ass_dataset = assessment_datasets.get(ass_dataset_id)
+                            if ass_dataset is not None:
+                                part_dataset = participant_from_assessment.get(ass_dataset_id)
+                                if part_dataset is not None:
+                                    ass_part_datasets.append((ass_dataset, part_dataset))
+                    if len(ass_part_datasets) > 0:
+                        aggregation_flow.append((agg_dataset, ass_part_datasets))
+            if len(aggregation_flow) > 0:
                 # First, let's dig in the assessment metrics to
                 # build a map from metrics label to metrics entry
                 metrics_by_label: "MutableMapping[str, MutableSequence[Mapping[str, Any]]]" = dict()
@@ -383,9 +421,9 @@ def build_table(challenges: "Sequence[Mapping[str, Any]]", classificator_id: "Op
                     if metrics_label_lower != metrics_label and metrics_label_lower not in metrics_by_label:
                         metrics_by_label[metrics_label_lower] = metrics_by_label[metrics_label]
                 
-                # Let's chain everything together
-                for agg_event in challenge["aggregation_test_actions"]:
-                    agg_dataset = None
+                for agg_dataset, ass_part_datasets in aggregation_flow:
+                # for agg_event in challenge["aggregation_test_actions"]:
+                #     agg_dataset = None
                     inline_data = None
                     
                     challenge_X_metric_label = None
@@ -398,120 +436,104 @@ def build_table(challenges: "Sequence[Mapping[str, Any]]", classificator_id: "Op
                     challenge_metric_entries = []
                     
                     better = None
-                    ass_part_datasets = []
+                #     ass_part_datasets = []
                     tools = {}
                     agg_label = challenge_id
-                    for i_dataset in agg_event["involved_datasets"]:
-                        # We are capturing the aggregation dataset
-                        if i_dataset["role"] == "outgoing":
-                            # Filtering out aggregations which are not 2D-plot
-                            agg_dataset = aggregation_datasets.get(i_dataset["dataset_id"])
-                            
-                            if agg_dataset is None:
-                                break
-                            
-                            inline_data = agg_dataset.get("datalink", {}).get("inline_data")
-                            # Filtering out the ones without inline data
-                            if inline_data is None:
-                                agg_dataset = None
-                                break
-                            if isinstance(inline_data, str):
-                                inline_data = json.loads(inline_data)
-                            # Filtering out the ones which are not 2D-plots
-                            visualization = inline_data.get("visualization", {})
-                            vis_type = visualization.get("type")
-                            if vis_type == "2D-plot":
-                                challenge_X_metric_label = visualization["x_axis"]
-                                challenge_X_metric_entry = metrics_by_label.get(challenge_X_metric_label)
-                                if isinstance(challenge_X_metric_entry, list):
-                                    challenge_X_metric_entry = challenge_X_metric_entry[0]
-                                
-                                challenge_Y_metric_label = visualization["y_axis"]
-                                challenge_Y_metric_entry = metrics_by_label.get(challenge_Y_metric_label)
-                                if isinstance(challenge_Y_metric_entry, list):
-                                    challenge_Y_metric_entry = challenge_Y_metric_entry[0]
-                                
-                                challenge_metric_labels.append(challenge_X_metric_label)
-                                challenge_metric_labels.append(challenge_Y_metric_label)
-                                
-                                challenge_metric_entries.append(challenge_X_metric_entry)
-                                challenge_metric_entries.append(challenge_Y_metric_entry)
-                                
-                                better = visualization.get("optimization", DEFAULT_BETTER_2D)
-                                
-                                # Now, the values
-                                for cha_par in inline_data["challenge_participants"]:
-                                    tools[cha_par["tool_id"]] = [ cha_par["metric_x"], cha_par["metric_y"] ]
-                            elif vis_type == "bar-plot":
-                                challenge_metric_label = visualization["metric"]
-                                challenge_metric_entry = metrics_by_label.get(challenge_metric_label)
-                                if isinstance(challenge_metric_entry, list):
-                                    challenge_metric_entry = challenge_metric_entry[0]
-                                
-                                challenge_metric_labels.append(challenge_metric_label)
-                                challenge_metric_entries.append(challenge_metric_entry)
-                                
-                                # TODO: check this implemented???
-                                better = visualization.get("optimization", DEFAULT_BETTER_1D)
-                                
-                                # Now, the values
-                                for cha_par in inline_data["challenge_participants"]:
-                                    tools[cha_par["tool_id"]] = [ cha_par["metric_value"] ]
-                            elif vis_type == "box-plot":
-                                # It could be more than one
-                                metric_label_pos = dict()
-                                for i_label, challenge_metric_label in enumerate(visualization["available_metrics"]):
-                                    challenge_metric_entry = metrics_by_label.get(challenge_metric_label)
-                                    if isinstance(challenge_metric_entry, list):
-                                        challenge_metric_entry = challenge_metric_entry[0]
-                                    
-                                    challenge_metric_labels.append(challenge_metric_label)
-                                    challenge_metric_entries.append(challenge_metric_entry)
-                                    metric_label_pos[challenge_metric_label] = i_label
-                                
-                                # TODO: implement this and add default???
-                                better = visualization.get("optimization")
-                                
-                                # Now, the values
-                                failed = False
-                                for cha_par in inline_data["challenge_participants"]:
-                                    participant_label = cha_par["label"]
-                                    means = tools.get(participant_label)
-                                    if means is None:
-                                        means = len(challenge_metric_labels) * [0.0]
-                                        tools[participant_label] = means
-                                    
-                                    metrics_label = cha_par["metric_id"]
-                                    # Detecting ill dataset cases
-                                    if metrics_label not in metric_label_pos:
-                                        failed = True
-                                        logger.error(f"Dataset {agg_dataset['_id']} has an ill inline box-plot dataset, as metrics label {metrics_label} matches no valid metric")
-                                        break
-                                    means[metric_label_pos[metrics_label]] = statistics.mean(
-                                        map(
-                                            lambda v:
-                                            v if not isinstance(v, dict) else v["v"]
-                                            ,
-                                            cha_par["values"]
-                                        )
-                                    )
-                                # Ill box-plot dataset
-                                if failed:
-                                    agg_dataset = None
-                            else:
-                                agg_dataset = None
-                            
-                            agg_label += "<br/>" + "<br/>vs<br/>".join(challenge_metric_labels)
-                            if agg_dataset is None:
-                                break
-                        elif i_dataset["role"] == "incoming":
-                            # Getting the participant dataset from the assessment dataset
-                            ass_dataset = assessment_datasets.get(i_dataset["dataset_id"])
-                            if ass_dataset is not None:
-                                part_dataset = participant_from_assessment.get(i_dataset["dataset_id"])
-                                if part_dataset is not None:
-                                    ass_part_datasets.append((ass_dataset, part_dataset))
+
+                    # Filtering out aggregations which are not 2D-plot
+                    inline_data = agg_dataset.get("datalink", {}).get("inline_data")
+                    # Filtering out the ones without inline data
+                    if inline_data is None:
+                        continue
                     
+                    if isinstance(inline_data, str):
+                        inline_data = json.loads(inline_data)
+                    # Filtering out the ones which are not 2D-plots
+                    visualization = inline_data.get("visualization", {})
+                    vis_type = visualization.get("type")
+                    if vis_type == "2D-plot":
+                        challenge_X_metric_label = visualization["x_axis"]
+                        challenge_X_metric_entry = metrics_by_label.get(challenge_X_metric_label)
+                        if isinstance(challenge_X_metric_entry, list):
+                            challenge_X_metric_entry = challenge_X_metric_entry[0]
+                        
+                        challenge_Y_metric_label = visualization["y_axis"]
+                        challenge_Y_metric_entry = metrics_by_label.get(challenge_Y_metric_label)
+                        if isinstance(challenge_Y_metric_entry, list):
+                            challenge_Y_metric_entry = challenge_Y_metric_entry[0]
+                        
+                        challenge_metric_labels.append(challenge_X_metric_label)
+                        challenge_metric_labels.append(challenge_Y_metric_label)
+                        
+                        challenge_metric_entries.append(challenge_X_metric_entry)
+                        challenge_metric_entries.append(challenge_Y_metric_entry)
+                        
+                        better = visualization.get("optimization", DEFAULT_BETTER_2D)
+                        
+                        # Now, the values
+                        for cha_par in inline_data["challenge_participants"]:
+                            tools[cha_par["tool_id"]] = [ cha_par["metric_x"], cha_par["metric_y"] ]
+                    elif vis_type == "bar-plot":
+                        challenge_metric_label = visualization["metric"]
+                        challenge_metric_entry = metrics_by_label.get(challenge_metric_label)
+                        if isinstance(challenge_metric_entry, list):
+                            challenge_metric_entry = challenge_metric_entry[0]
+                        
+                        challenge_metric_labels.append(challenge_metric_label)
+                        challenge_metric_entries.append(challenge_metric_entry)
+                        
+                        # TODO: check this implemented???
+                        better = visualization.get("optimization", DEFAULT_BETTER_1D)
+                        
+                        # Now, the values
+                        for cha_par in inline_data["challenge_participants"]:
+                            tools[cha_par["tool_id"]] = [ cha_par["metric_value"] ]
+                    elif vis_type == "box-plot":
+                        # It could be more than one
+                        metric_label_pos = dict()
+                        for i_label, challenge_metric_label in enumerate(visualization["available_metrics"]):
+                            challenge_metric_entry = metrics_by_label.get(challenge_metric_label)
+                            if isinstance(challenge_metric_entry, list):
+                                challenge_metric_entry = challenge_metric_entry[0]
+                            
+                            challenge_metric_labels.append(challenge_metric_label)
+                            challenge_metric_entries.append(challenge_metric_entry)
+                            metric_label_pos[challenge_metric_label] = i_label
+                        
+                        # TODO: implement this and add default???
+                        better = visualization.get("optimization")
+                        
+                        # Now, the values
+                        failed = False
+                        for cha_par in inline_data["challenge_participants"]:
+                            participant_label = cha_par["label"]
+                            means = tools.get(participant_label)
+                            if means is None:
+                                means = len(challenge_metric_labels) * [0.0]
+                                tools[participant_label] = means
+                            
+                            metrics_label = cha_par["metric_id"]
+                            # Detecting ill dataset cases
+                            if metrics_label not in metric_label_pos:
+                                failed = True
+                                logger.error(f"Dataset {agg_dataset['_id']} has an ill inline box-plot dataset, as metrics label {metrics_label} matches no valid metric")
+                                break
+                            means[metric_label_pos[metrics_label]] = statistics.mean(
+                                map(
+                                    lambda v:
+                                    v if not isinstance(v, dict) else v["v"]
+                                    ,
+                                    cha_par["values"]
+                                )
+                            )
+                        # Ill box-plot dataset
+                        if failed:
+                            continue
+                    else:
+                        logger.error(f"Unknown plot {vis_type}")
+                        continue
+                            
+                    agg_label += "<br/>" + "<br/>vs<br/>".join(challenge_metric_labels)
                     if agg_dataset is not None and len(ass_part_datasets) > 0:
                         metrics_category_id = agg_dataset.get("depends_on", {}).get("metrics_id")
                         if metrics_category_id is None:
@@ -716,9 +738,13 @@ query ChallengesFromBenchmarkingEvent($bench_event_id: String) {
             datalink{
                 inline_data
             }
-            depends_on{
+            depends_on {
                 tool_id
                 metrics_id
+                rel_dataset_ids {
+                    dataset_id
+                    role
+                }
             }
             type
         }
@@ -754,7 +780,7 @@ TOOLS_AND_METRICS_FROM_COMMUNITY_GRAPHQL = '''query ToolsFromCommunity($communit
     }
 }'''
 
-import urllib.request
+#import urllib.request
 #import http.client
 #
 #http.client.HTTPConnection.debuglevel = 1
@@ -895,6 +921,6 @@ def get_data(base_url: "str", auth_header: "Optional[str]", bench_id: "str", cla
 
         return result
 
-    except Exception as e:
+    except Exception:
         logger.exception("Unexpected exception")
         abort(500)

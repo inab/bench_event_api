@@ -12,6 +12,7 @@ if TYPE_CHECKING:
 import json
 import logging
 import urllib.request
+import urllib.parse
 
 logger = logging.getLogger(__name__)
 

@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
 
-from __future__ import absolute_import
-
 import json
 import os
 import sys
@@ -11,6 +9,9 @@ from flask_cors import CORS
 from libs.routes import bp
 
 import logging
+
+logger = logging.getLogger(__name__)
+
 def initLogging() -> "None":
     logging.basicConfig(stream=sys.stderr,level=logging.DEBUG)
 
@@ -34,14 +35,14 @@ def initApp() -> "Flask":
         with open(config_file, mode="r", encoding="utf-8") as cF:
             app.config.update(json.load(cF))
     else:
-        logging.warning(f"Configuration file {config_file} was not found (or it is not readable)")
+        logger.warning(f"Configuration file {config_file} was not found (or it is not readable)")
 
     auth_config_file = config_file + '.auth'
     if os.path.exists(auth_config_file):
         with open(auth_config_file, mode="r", encoding="utf-8") as cF:
             app.config.update({"oeb_auth": json.load(cF)})
     else:
-        logging.critical(f"The file with the auth setup {auth_config_file} must exist, in order to be granted access to TestActions")
+        logger.critical(f"The file with the auth setup {auth_config_file} must exist, in order to be granted access to TestActions")
 
     CORS(app)
 

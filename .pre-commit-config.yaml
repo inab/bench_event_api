@@ -1,6 +1,26 @@
 fail_fast: true
 
 repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.4.0
+    hooks:
+      # This one has been added to fail fast on syntax errors
+      # before running expensive pylint
+      - id: check-ast
+        types: [file]
+        files: \.(py|pyi)$
+        exclude: "/(site-packages|development-[^/]*|docs|node_modules|__pycache__|\\..*)/$"
+      - id: check-json
+      - id: check-toml
+      - id: check-yaml
+        types: [file]
+        files: \.(yaml|yml|wfex\.(stage|export|ctxt))$
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    # Ruff version.
+    rev: v0.17.3
+    hooks:
+      # Run the linter.
+      - id: ruff-check
   - repo: local
     hooks:
       - id: pylint
@@ -21,19 +41,6 @@ repos:
         require_serial: true
         entry: mypy --strict --show-error-codes --no-warn-unused-ignores
     
-  - repo: https://github.com/inab/python-extended-json-schema-validator.git
-    rev: v0.11.0
-    hooks:
-#      - id: identity
-      - id: jsonschema_dir_validate
-        name: Check jsonschema
-        types:
-          - json
-        files: ^oeb_level2/schemas/.*\.json$
-        require_serial: true
-        pass_filenames: false
-        args: [ oeb_level2/schemas ]
-
 #  - repo: https://github.com/ambv/black
 #    rev: 22.6.0
 #    hooks:
