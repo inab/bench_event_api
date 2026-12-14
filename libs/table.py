@@ -450,7 +450,13 @@ def build_table(challenges: "Sequence[Mapping[str, Any]]", classificator_id: "Op
                         inline_data = json.loads(inline_data)
                     # Filtering out the ones which are not 2D-plots
                     visualization = inline_data.get("visualization", {})
-                    vis_type = visualization.get("type")
+                    representations = visualization.get("representations",[])
+                    if representations:
+                        # TODO: improve in the future
+                        vis_type = representations[0].get("type")
+                    else:
+                        vis_type = visualization.get("type")
+
                     if vis_type == "2D-plot":
                         challenge_X_metric_label = visualization["x_axis"]
                         challenge_X_metric_entry = metrics_by_label.get(challenge_X_metric_label)
@@ -488,7 +494,7 @@ def build_table(challenges: "Sequence[Mapping[str, Any]]", classificator_id: "Op
                         # Now, the values
                         for cha_par in inline_data["challenge_participants"]:
                             tools[cha_par["tool_id"]] = [ cha_par["metric_value"] ]
-                    elif vis_type == "box-plot":
+                    elif vis_type in ("box-plot", "radar-plot"):
                         # It could be more than one
                         metric_label_pos = dict()
                         for i_label, challenge_metric_label in enumerate(visualization["available_metrics"]):
@@ -516,7 +522,7 @@ def build_table(challenges: "Sequence[Mapping[str, Any]]", classificator_id: "Op
                             # Detecting ill dataset cases
                             if metrics_label not in metric_label_pos:
                                 failed = True
-                                logger.error(f"Dataset {agg_dataset['_id']} has an ill inline box-plot dataset, as metrics label {metrics_label} matches no valid metric")
+                                logger.error(f"Dataset {agg_dataset['_id']} has an ill inline {vis_tye} dataset, as metrics label {metrics_label} matches no valid metric")
                                 break
                             means[metric_label_pos[metrics_label]] = statistics.mean(
                                 map(
